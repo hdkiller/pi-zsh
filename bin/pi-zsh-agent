@@ -53,9 +53,25 @@ except Exception as e:
 prompt = (req.get("prompt") or "").strip()
 session_id = req.get("session_id") or "unknown"
 cwd = req.get("cwd") or "."
+transcript_blocks = req.get("transcript_blocks") or []
+if not isinstance(transcript_blocks, list):
+    transcript_blocks = []
 
 prompt_lower = prompt.lower()
-if "list all files" in prompt_lower or "show all files" in prompt_lower:
+if "fix error above" in prompt_lower or "fix the error above" in prompt_lower:
+    failed = None
+    for block in reversed(transcript_blocks):
+        output = (block or {}).get("output", "")
+        if any(token in output.lower() for token in ["error", "failed", "exception", "traceback"]):
+            failed = block
+            break
+    if failed:
+        command = failed.get("command") or "printf 'Need a rerun command\n'"
+        explanation = "Using the most recent transcript block containing an error as context for the next step."
+    else:
+        command = "printf 'No recent error found in transcript blocks\n'"
+        explanation = "No recent error-like output was found in the captured transcript blocks."
+elif "list all files" in prompt_lower or "show all files" in prompt_lower:
     command = "find . -type f | sort"
     explanation = "Lists files recursively from the current directory and sorts them alphabetically."
 elif prompt_lower.startswith("list files") or prompt_lower == "ls":
@@ -108,6 +124,16 @@ cwd = req.get("cwd") or os.getcwd()
 history = req.get("history") or []
 if not isinstance(history, list):
     history = [str(history)]
+transcript_blocks = req.get("transcript_blocks") or []
+if not isinstance(transcript_blocks, list):
+    transcript_blocks = []
+
+transcript_text = []
+for idx, block in enumerate(transcript_blocks[-3:], start=1):
+    if not isinstance(block, dict):
+        continue
+    transcript_text.append(f"Block {idx} command: {block.get('command', '')}")
+    transcript_text.append(f"Block {idx} output:\n{block.get('output', '')}")
 
 wrapped_prompt = f'''You are helping from inside a zsh shell integration.
 Return exactly one JSON object and nothing else.
@@ -129,6 +155,9 @@ Rules:
 Current cwd: {cwd}
 Recent shell history:
 {chr(10).join('- ' + str(item) for item in history[-20:])}
+
+Recent terminal transcript blocks:
+{chr(10).join(transcript_text)}
 
 User request: {prompt}
 '''
