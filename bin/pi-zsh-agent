@@ -58,18 +58,57 @@ if not isinstance(transcript_blocks, list):
     transcript_blocks = []
 
 prompt_lower = prompt.lower()
+action = "suggest"
+question = ""
+
 if "fix error above" in prompt_lower or "fix the error above" in prompt_lower:
     failed = None
     for block in reversed(transcript_blocks):
         output = (block or {}).get("output", "")
-        if any(token in output.lower() for token in ["error", "failed", "exception", "traceback"]):
+        output_lower = output.lower()
+        if any(token in output_lower for token in [
+            "error",
+            "failed",
+            "exception",
+            "traceback",
+            "no such file or directory",
+            "command not found",
+            "not found",
+            "permission denied",
+            "cannot",
+        ]):
             failed = block
             break
     if failed:
-        command = failed.get("command") or "printf 'Need a rerun command\n'"
-        explanation = "Using the most recent transcript block containing an error as context for the next step."
+        failed_command = (failed.get("command") or "").strip()
+        output_lower = (failed.get("output") or "").lower()
+        if "no such file or directory" in output_lower:
+            if failed_command.startswith("ls "):
+                command = "find . -maxdepth 3 | sort"
+                explanation = "The path in the previous ls command does not exist, so list nearby files and directories to find the correct path."
+            elif failed_command.startswith(("cat ", "sed ", "tail ", "head ")):
+                command = "find . -type f | sort | tail -n 50"
+                explanation = "The referenced file path appears invalid, so list files to locate the correct one."
+            else:
+                command = "pwd && find . -maxdepth 3 | sort"
+                explanation = "The previous command referenced a missing path, so inspect the current directory tree first."
+        elif "command not found" in output_lower or "not found" in output_lower:
+            missing = failed_command.split()[0] if failed_command else "command"
+            command = f"command -v {shlex.quote(missing)} || which {shlex.quote(missing)}"
+            explanation = "Check whether the missing command exists on PATH before attempting a fix."
+        elif "permission denied" in output_lower:
+            command = f"ls -ld {shlex.quote(cwd)} && id"
+            explanation = "Inspect current directory permissions and active user before changing anything."
+        elif "traceback" in output_lower or "exception" in output_lower:
+            command = failed_command or "printf 'Review the failing command output above\n'"
+            explanation = "Start by rerunning the failing command once you are ready to inspect the Python error more closely."
+        else:
+            command = failed_command or "printf 'Review the failing command output above\n'"
+            explanation = "Using the most recent transcript block containing an error as context for the next step."
     else:
-        command = "printf 'No recent error found in transcript blocks\n'"
+        action = "ask"
+        command = ""
+        question = "I could not find a recent error in the captured transcript. Which command output should I use?"
         explanation = "No recent error-like output was found in the captured transcript blocks."
 elif "list all files" in prompt_lower or "show all files" in prompt_lower:
     command = "find . -type f | sort"
@@ -89,9 +128,10 @@ print(json.dumps({
     "ok": True,
     "version": 1,
     "session_id": session_id,
-    "action": "suggest",
+    "action": action,
     "command": command,
     "explanation": explanation,
+    "question": question,
     "risk": "low",
     "source": "mock",
     "cwd": cwd,
