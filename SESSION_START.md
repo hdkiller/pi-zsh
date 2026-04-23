@@ -1,0 +1,53 @@
+# Starting a pi session in pi-zsh/
+
+Use this folder when continuing the zsh integration work for `pi`.
+
+## What this project is
+
+A zsh extension prototype that turns lines beginning with `## ` into agent-assisted shell workflows.
+
+## Current files
+
+- `README.md` — project overview
+- `SESSION_START.md` — folder bootstrap notes
+- `SESSION_PROMPT.md` — prompt for a new coding session
+- `AGENT.md` — folder-specific agent instructions
+- `pi-zsh.plugin.zsh` — zsh hook prototype with JSON helper calls
+- `bin/pi-zsh-agent` — JSON helper with `mock` and `pi-json` modes
+- `dev-zsh.sh` — launch a fresh interactive zsh with the extension loaded
+- `dev-agent.sh` — send a sample JSON request to the helper
+- `dev-check.sh` — quick syntax checks
+- `docs/ARCHITECTURE.md` — headless integration plan
+- `docs/PROTOCOL.md` — request/response schema
+
+## Recommended next session goal
+
+Implement the first interactive loop after the JSON helper returns a suggestion:
+
+1. user types `## something`
+2. zsh intercepts Enter
+3. context is gathered into request JSON
+4. helper returns structured response JSON
+5. zsh prints the suggested command and explanation
+6. user can accept, edit, or reject it
+
+## Useful context to load
+
+When starting a new agent session in this folder, load:
+
+- `README.md`
+- `pi-zsh.plugin.zsh`
+- `bin/pi-zsh-agent`
+
+## Suggested work items
+
+- add an accept / edit / reject prompt in zsh after a suggestion is returned
+- switch helper internals from `mock` / `pi-json` to persistent `pi --mode rpc`
+- keep a per-shell-session conversation ID and later a persistent pi session handle
+- add a safe preview mode before command execution
+- investigate whether `zle` hooks or a custom widget are best for the UX
+
+## Notes
+
+Terminal scrollback attachment is intentionally not implemented yet.
+Start with shell-native context first, then add terminal attachment later.

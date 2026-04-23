@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# pi-zsh-agent
+#
+# Reads one request JSON object from stdin and prints one response JSON object to stdout.
+#
+# Modes:
+#   mock     - deterministic local suggestion, no pi subprocess
+#   pi-json  - one-shot call to `pi --mode json`
+#
+# Env:
+#   PI_ZSH_AGENT_MODE=mock|pi-json
+#   PI_ZSH_DEBUG=1
+
+mode="${PI_ZSH_AGENT_MODE:-mock}"
+debug="${PI_ZSH_DEBUG:-0}"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo '{"ok":false,"version":1,"session_id":"unknown","error":"python3 is required","source":"bootstrap"}'
+  exit 0
+fi
+
+request_json="$(cat)"
+
+if [[ -z "$request_json" ]]; then
+  echo '{"ok":false,"version":1,"session_id":"unknown","error":"empty request","source":"bootstrap"}'
+  exit 0
+fi
+
+if [[ "$debug" == "1" ]]; then
+  printf '[pi-zsh-agent] mode=%s\n' "$mode" >&2
+  printf '[pi-zsh-agent] request=%s\n' "$request_json" >&2
+fi
+
+case "$mode" in
+  mock)
+    REQUEST_JSON="$request_json" python3 - <<'PY'
+import json, os, shlex
+raw = os.environ["REQUEST_JSON"]
+try:
+    req = json.loads(raw)
+except Exception as e:
+    print(json.dumps({
+        "ok": False,
+        "version": 1,
+        "session_id": "unknown",
+        "error": f"invalid request json: {e}",
+        "source": "mock"
+    }))
+    raise SystemExit(0)
+
+prompt = (req.get("prompt") or "").strip()
+session_id = req.get("session_id") or "unknown"
+cwd = req.get("cwd") or "."
+
+prompt_lower = prompt.lower()
+if "list all files" in prompt_lower or "show all files" in prompt_lower:
+    command = "find . -type f | sort"
+    explanation = "Lists files recursively from the current directory and sorts them alphabetically."
+elif prompt_lower.startswith("list files") or prompt_lower == "ls":
+    command = "find . -maxdepth 2 -type f | sort"
+    explanation = "Lists files near the current directory for a quick overview."
+elif "git status" in prompt_lower or "repo status" in prompt_lower:
+    command = "git status --short --branch"
+    explanation = "Shows the current branch and concise working tree status."
+else:
+    quoted = shlex.quote(prompt)
+    command = f"printf '%s\\n' {quoted}"
+    explanation = "Fallback mock response until real pi integration is enabled."
+
+print(json.dumps({
+    "ok": True,
+    "version": 1,
+    "session_id": session_id,
+    "action": "suggest",
+    "command": command,
+    "explanation": explanation,
+    "risk": "low",
+    "source": "mock",
+    "cwd": cwd,
+}))
+PY
+    ;;
+  pi-json)
+    if ! command -v pi >/dev/null 2>&1; then
+      echo '{"ok":false,"version":1,"session_id":"unknown","error":"pi binary not found","source":"pi-json"}'
+      exit 0
+    fi
+    REQUEST_JSON="$request_json" python3 - <<'PY'
+import json, os, subprocess, sys
+raw = os.environ["REQUEST_JSON"]
+try:
+    req = json.loads(raw)
+except Exception as e:
+    print(json.dumps({
+        "ok": False,
+        "version": 1,
+        "session_id": "unknown",
+        "error": f"invalid request json: {e}",
+        "source": "pi-json"
+    }))
+    raise SystemExit(0)
+
+session_id = req.get("session_id") or "unknown"
+prompt = (req.get("prompt") or "").strip()
+cwd = req.get("cwd") or os.getcwd()
+history = req.get("history") or []
+if not isinstance(history, list):
+    history = [str(history)]
+
+wrapped_prompt = f'''You are helping from inside a zsh shell integration.
+Return exactly one JSON object and nothing else.
+Schema:
+{{
+  "action": "suggest" | "ask" | "noop",
+  "command": "string",
+  "explanation": "string",
+  "risk": "low" | "medium" | "high",
+  "question": "string"
+}}
+Rules:
+- Prefer a single shell command.
+- Keep explanations short.
+- If the request is ambiguous, use action=ask.
+- Do not use markdown fences.
+- Do not include prose outside the JSON object.
+
+Current cwd: {cwd}
+Recent shell history:
+{chr(10).join('- ' + str(item) for item in history[-20:])}
+
+User request: {prompt}
+'''
+
+proc = subprocess.run(
+    ["pi", "--mode", "json", wrapped_prompt],
+    cwd=cwd,
+    text=True,
+    capture_output=True,
+)
+
+assistant_text = None
+for line in proc.stdout.splitlines():
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        event = json.loads(line)
+    except Exception:
+        continue
+    if event.get("type") == "message_end":
+        message = event.get("message") or {}
+        content = message.get("content") or []
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text":
+                parts.append(item.get("text", ""))
+        if parts:
+            assistant_text = "".join(parts).strip()
+
+if proc.returncode != 0:
+    print(json.dumps({
+        "ok": False,
+        "version": 1,
+        "session_id": session_id,
+        "error": f"pi exited with code {proc.returncode}",
+        "source": "pi-json"
+    }))
+    raise SystemExit(0)
+
+if not assistant_text:
+    print(json.dumps({
+        "ok": False,
+        "version": 1,
+        "session_id": session_id,
+        "error": "no assistant response captured from pi --mode json",
+        "source": "pi-json"
+    }))
+    raise SystemExit(0)
+
+try:
+    payload = json.loads(assistant_text)
+except Exception as e:
+    print(json.dumps({
+        "ok": False,
+        "version": 1,
+        "session_id": session_id,
+        "error": f"assistant returned non-json text: {assistant_text[:300]}",
+        "source": "pi-json"
+    }))
+    raise SystemExit(0)
+
+print(json.dumps({
+    "ok": True,
+    "version": 1,
+    "session_id": session_id,
+    "action": payload.get("action", "suggest"),
+    "command": payload.get("command", ""),
+    "explanation": payload.get("explanation", ""),
+    "risk": payload.get("risk", "medium"),
+    "question": payload.get("question", ""),
+    "source": "pi-json"
+}))
+PY
+    ;;
+  *)
+    echo "{\"ok\":false,\"version\":1,\"session_id\":\"unknown\",\"error\":\"unsupported mode: $mode\",\"source\":\"bootstrap\"}"
+    ;;
+esac
