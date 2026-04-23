@@ -15,6 +15,105 @@ setopt localoptions no_aliases
 : ${PI_ZSH_SESSION_ID:=pi-zsh-$$}
 : ${PI_ZSH_TRANSCRIPT_DIR:=}
 : ${PI_ZSH_TRANSCRIPT_ENABLED:=0}
+: ${PI_ZSH_STYLE:=1}
+
+_pi_zsh_color() {
+  emulate -L zsh
+  local code="$1"
+  if [[ "$PI_ZSH_STYLE" == "1" ]] && [[ -t 2 ]]; then
+    print -nr -- $'\033['"$code"'m'
+  fi
+}
+
+_pi_zsh_reset() {
+  emulate -L zsh
+  if [[ "$PI_ZSH_STYLE" == "1" ]] && [[ -t 2 ]]; then
+    print -nr -- $'\033[0m'
+  fi
+}
+
+_pi_zsh_print_agent_line() {
+  emulate -L zsh
+  local label="$1"
+  local text="$2"
+  case "$label" in
+    prompt)
+      _pi_zsh_color "2"
+      print -nu2 -- "## "
+      _pi_zsh_reset
+      print -u2 -- "$text"
+      ;;
+    why)
+      _pi_zsh_color "2"
+      print -nu2 -- "   "
+      _pi_zsh_reset
+      print -u2 -- "$text"
+      ;;
+    next)
+      _pi_zsh_color "2"
+      print -nu2 -- "   "
+      _pi_zsh_reset
+      print -u2 -- "$text"
+      ;;
+    ask)
+      _pi_zsh_color "2"
+      print -nu2 -- "## "
+      _pi_zsh_reset
+      print -u2 -- "$text"
+      ;;
+    error)
+      _pi_zsh_color "31;1"
+      print -nu2 -- "## "
+      _pi_zsh_reset
+      print -u2 -- "$text"
+      ;;
+    status)
+      _pi_zsh_color "2"
+      print -nu2 -- "## "
+      _pi_zsh_reset
+      print -u2 -- "$text"
+      ;;
+  esac
+}
+
+_pi_zsh_clear_current_line() {
+  emulate -L zsh
+  [[ -t 2 ]] || return 0
+  print -nu2 -- $'\r\033[2K\r'
+}
+
+_pi_zsh_clear_rendered_block() {
+  emulate -L zsh
+  local lines="${1:-0}"
+  [[ -t 2 ]] || return 0
+  (( lines > 0 )) || return 0
+  local i
+  for (( i=0; i<lines; i++ )); do
+    _pi_zsh_clear_current_line
+    if (( i < lines - 1 )); then
+      print -nu2 -- $'\033[1A'
+    fi
+  done
+  print -nu2 -- $'\r'
+}
+
+_pi_zsh_start_thinking_indicator() {
+  emulate -L zsh
+  [[ -t 2 ]] || return 0
+  _pi_zsh_clear_current_line
+  print -u2 -- ""
+  _pi_zsh_clear_current_line
+  _pi_zsh_color "2"
+  print -nu2 -- "## "
+  _pi_zsh_reset
+  print -nu2 -- "thinking..."
+}
+
+_pi_zsh_stop_thinking_indicator() {
+  emulate -L zsh
+  [[ -t 2 ]] || return 0
+  _pi_zsh_clear_current_line
+}
 
 _pi_zsh_collect_history() {
   emulate -L zsh
@@ -203,31 +302,43 @@ PY
 _pi_zsh_render_response() {
   emulate -L zsh
   local response_json="$1"
+  local ok action command explanation question error_text
+  ok=$(_pi_zsh_response_field "$response_json" "ok" 2>/dev/null || true)
+  action=$(_pi_zsh_response_field "$response_json" "action" 2>/dev/null || true)
+  command=$(_pi_zsh_response_field "$response_json" "command" 2>/dev/null || true)
+  explanation=$(_pi_zsh_response_field "$response_json" "explanation" 2>/dev/null || true)
+  question=$(_pi_zsh_response_field "$response_json" "question" 2>/dev/null || true)
+  error_text=$(_pi_zsh_response_field "$response_json" "error" 2>/dev/null || true)
 
-  RESPONSE_JSON="$response_json" python3 - <<'PY'
-import json, os, sys
-try:
-    data = json.loads(os.environ["RESPONSE_JSON"])
-except Exception as e:
-    print(f"[pi-zsh] invalid response json: {e}", file=sys.stderr)
-    raise SystemExit(1)
+  if [[ "$ok" != "true" ]]; then
+    _pi_zsh_print_agent_line error "${error_text:-unknown error}"
+    return 0
+  fi
 
-if not data.get("ok"):
-    print(f"[pi-zsh] error: {data.get('error', 'unknown error')}", file=sys.stderr)
-    raise SystemExit(0)
-
-action = data.get("action", "suggest")
-source = data.get("source", "unknown")
-if action == "suggest":
-    print(f"[pi-zsh:{source}] {data.get('command', '')}", file=sys.stderr)
-    explanation = data.get("explanation", "")
-    if explanation:
-        print(f"[pi-zsh] {explanation}", file=sys.stderr)
-elif action == "ask":
-    print(f"[pi-zsh:{source}] question: {data.get('question', '')}", file=sys.stderr)
-else:
-    print(f"[pi-zsh:{source}] no action", file=sys.stderr)
-PY
+  case "$action" in
+    suggest)
+      _pi_zsh_print_agent_line prompt "$command"
+      typeset -g PI_ZSH_LAST_RENDER_LINES=1
+      if [[ -n "$explanation" ]]; then
+        print -u2 -- ""
+        _pi_zsh_print_agent_line why "$explanation"
+        (( PI_ZSH_LAST_RENDER_LINES += 2 ))
+      fi
+      ;;
+    ask)
+      _pi_zsh_print_agent_line ask "$question"
+      typeset -g PI_ZSH_LAST_RENDER_LINES=1
+      if [[ -n "$explanation" ]]; then
+        print -u2 -- ""
+        _pi_zsh_print_agent_line why "$explanation"
+        (( PI_ZSH_LAST_RENDER_LINES += 2 ))
+      fi
+      ;;
+    *)
+      _pi_zsh_print_agent_line status "no action"
+      typeset -g PI_ZSH_LAST_RENDER_LINES=1
+      ;;
+  esac
 }
 
 _pi_zsh_interact_with_response() {
@@ -251,9 +362,14 @@ _pi_zsh_interact_with_response() {
   zle reset-prompt
 
   local reply
-  print -u2 -n -- "[pi-zsh] accept? [y]es [e]dit [n]o: "
-  read -rk 1 reply < /dev/tty
+  _pi_zsh_clear_current_line
   print -u2 -- ""
+  _pi_zsh_print_agent_line next "[y] run  [e] edit  [n] cancel"
+  (( PI_ZSH_LAST_RENDER_LINES += 2 ))
+  read -rk 1 reply < /dev/tty
+
+  _pi_zsh_clear_rendered_block "${PI_ZSH_LAST_RENDER_LINES:-0}"
+  unset PI_ZSH_LAST_RENDER_LINES
 
   case "$reply" in
     y|Y)
@@ -264,10 +380,17 @@ _pi_zsh_interact_with_response() {
     e|E)
       BUFFER="$command"
       CURSOR=${#BUFFER}
+      zle reset-prompt
+      ;;
+    n|N|$'\n'|'')
+      BUFFER=""
+      CURSOR=0
+      zle reset-prompt
       ;;
     *)
       BUFFER=""
       CURSOR=0
+      zle reset-prompt
       ;;
   esac
 }
@@ -365,10 +488,13 @@ _pi_zsh_launch_agent() {
   fi
 
   local response_json
+  _pi_zsh_start_thinking_indicator
   response_json=$(print -r -- "$request_json" | "$helper") || {
-    print -u2 -- "[pi-zsh] helper execution failed"
+    _pi_zsh_stop_thinking_indicator
+    _pi_zsh_print_agent_line error "helper execution failed"
     return 1
   }
+  _pi_zsh_stop_thinking_indicator
 
   if [[ $PI_ZSH_DEBUG == 1 ]]; then
     print -u2 -- "[pi-zsh] response=$response_json"
@@ -387,7 +513,8 @@ _pi_zsh_accept_line() {
     BUFFER=""
     CURSOR=0
     zle -I
-    print -u2 -- ""
+    zle -R
+    _pi_zsh_clear_current_line
     _pi_zsh_launch_agent "$prompt"
     zle reset-prompt
     return 0
