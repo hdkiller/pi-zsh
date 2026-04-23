@@ -10,11 +10,23 @@ set -euo pipefail
 #   pi-json  - one-shot call to `pi --mode json`
 #
 # Env:
-#   PI_ZSH_AGENT_MODE=mock|pi-json
+#   PI_ZSH_AGENT_MODE=mock|pi-json|auto
+#   PI_ZSH_PI_BIN=/path/to/pi
+#   PI_ZSH_PI_TIMEOUT=seconds
 #   PI_ZSH_DEBUG=1
 
-mode="${PI_ZSH_AGENT_MODE:-mock}"
+mode="${PI_ZSH_AGENT_MODE:-auto}"
+pi_bin="${PI_ZSH_PI_BIN:-pi}"
+pi_timeout="${PI_ZSH_PI_TIMEOUT:-45}"
 debug="${PI_ZSH_DEBUG:-0}"
+
+if [[ "$mode" == "auto" ]]; then
+  if command -v "$pi_bin" >/dev/null 2>&1; then
+    mode="pi-json"
+  else
+    mode="mock"
+  fi
+fi
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo '{"ok":false,"version":1,"session_id":"unknown","error":"python3 is required","source":"bootstrap"}'
@@ -139,11 +151,11 @@ print(json.dumps({
 PY
     ;;
   pi-json)
-    if ! command -v pi >/dev/null 2>&1; then
+    if ! command -v "$pi_bin" >/dev/null 2>&1; then
       echo '{"ok":false,"version":1,"session_id":"unknown","error":"pi binary not found","source":"pi-json"}'
       exit 0
     fi
-    REQUEST_JSON="$request_json" python3 - <<'PY'
+    REQUEST_JSON="$request_json" PI_BIN="$pi_bin" PI_TIMEOUT="$pi_timeout" python3 - <<'PY'
 import json, os, subprocess, sys
 raw = os.environ["REQUEST_JSON"]
 try:
@@ -175,7 +187,10 @@ for idx, block in enumerate(transcript_blocks[-3:], start=1):
     transcript_text.append(f"Block {idx} command: {block.get('command', '')}")
     transcript_text.append(f"Block {idx} output:\n{block.get('output', '')}")
 
+pi_bin = os.environ.get("PI_BIN", "pi")
+
 wrapped_prompt = f'''You are helping from inside a zsh shell integration.
+Your job is to suggest the next shell action.
 Return exactly one JSON object and nothing else.
 Schema:
 {{
@@ -186,11 +201,13 @@ Schema:
   "question": "string"
 }}
 Rules:
-- Prefer a single shell command.
-- Keep explanations short.
-- If the request is ambiguous, use action=ask.
+- Prefer a single shell command when action=suggest.
+- Keep explanations short and practical.
+- Use action=ask when the request is ambiguous or risky.
+- Use the recent transcript blocks as the primary context for prompts like "fix error above".
 - Do not use markdown fences.
 - Do not include prose outside the JSON object.
+- If you are not confident, ask a short clarifying question instead of guessing.
 
 Current cwd: {cwd}
 Recent shell history:
@@ -202,12 +219,23 @@ Recent terminal transcript blocks:
 User request: {prompt}
 '''
 
-proc = subprocess.run(
-    ["pi", "--mode", "json", wrapped_prompt],
-    cwd=cwd,
-    text=True,
-    capture_output=True,
-)
+try:
+    proc = subprocess.run(
+        [pi_bin, "--mode", "json", wrapped_prompt],
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+        timeout=int(os.environ.get("PI_TIMEOUT", "45")),
+    )
+except subprocess.TimeoutExpired:
+    print(json.dumps({
+        "ok": False,
+        "version": 1,
+        "session_id": session_id,
+        "error": "pi --mode json timed out",
+        "source": "pi-json"
+    }))
+    raise SystemExit(0)
 
 assistant_text = None
 for line in proc.stdout.splitlines():

@@ -7,6 +7,7 @@ set -euo pipefail
 #   ./dev-zsh.sh
 #   ./dev-zsh.sh --dry-run
 #   ./dev-zsh.sh --pi-json
+#   ./dev-zsh.sh --actual-pi
 #   ./dev-zsh.sh --debug
 #
 # In the shell, try:
@@ -18,7 +19,7 @@ helper="$script_dir/bin/pi-zsh-agent"
 
 dry_run=0
 debug=0
-agent_mode="${PI_ZSH_AGENT_MODE:-mock}"
+agent_mode="${PI_ZSH_AGENT_MODE:-auto}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,7 +27,7 @@ while [[ $# -gt 0 ]]; do
       dry_run=1
       shift
       ;;
-    --pi-json)
+    --pi-json|--actual-pi)
       agent_mode="pi-json"
       shift
       ;;
@@ -46,6 +47,8 @@ export PI_ZSH_DEV_MODE=1
 export PI_ZSH_PLUGIN_PATH="$plugin"
 export PI_ZSH_AGENT_HELPER="$helper"
 export PI_ZSH_AGENT_MODE="$agent_mode"
+export PI_ZSH_PI_BIN="${PI_ZSH_PI_BIN:-pi}"
+export PI_ZSH_PI_TIMEOUT="${PI_ZSH_PI_TIMEOUT:-45}"
 export PI_ZSH_DRY_RUN=0
 export PI_ZSH_DEBUG=0
 export PI_ZSH_TRANSCRIPT_ENABLED=1
@@ -69,6 +72,8 @@ export PI_ZSH_AGENT_MODE="${PI_ZSH_AGENT_MODE}"
 export PI_ZSH_HISTORY_LIMIT="${PI_ZSH_HISTORY_LIMIT}"
 export PI_ZSH_DRY_RUN="${PI_ZSH_DRY_RUN}"
 export PI_ZSH_DEBUG="${PI_ZSH_DEBUG}"
+export PI_ZSH_PI_BIN="${PI_ZSH_PI_BIN}"
+export PI_ZSH_PI_TIMEOUT="${PI_ZSH_PI_TIMEOUT}"
 export PI_ZSH_TRANSCRIPT_ENABLED="${PI_ZSH_TRANSCRIPT_ENABLED}"
 export PI_ZSH_TRANSCRIPT_DIR="${PI_ZSH_TRANSCRIPT_DIR}"
 source "$PI_ZSH_PLUGIN_PATH"
@@ -77,6 +82,8 @@ echo "PI_ZSH_AGENT_HELPER=$PI_ZSH_AGENT_HELPER"
 echo "PI_ZSH_AGENT_MODE=$PI_ZSH_AGENT_MODE"
 echo "PI_ZSH_DRY_RUN=$PI_ZSH_DRY_RUN"
 echo "PI_ZSH_DEBUG=$PI_ZSH_DEBUG"
+echo "PI_ZSH_PI_BIN=$PI_ZSH_PI_BIN"
+echo "PI_ZSH_PI_TIMEOUT=$PI_ZSH_PI_TIMEOUT"
 echo "PI_ZSH_TRANSCRIPT_ENABLED=$PI_ZSH_TRANSCRIPT_ENABLED"
 echo "PI_ZSH_TRANSCRIPT_DIR=$PI_ZSH_TRANSCRIPT_DIR"
 echo "Try: ## list all files"

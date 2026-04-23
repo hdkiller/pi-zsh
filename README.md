@@ -38,6 +38,16 @@ and presses Enter, zsh should:
 - `### ...` = agent mode + include more context
 - `##? ...` = ask for explanation only
 
+## Running with actual pi
+
+For the real agent path, use:
+
+```bash
+./dev-zsh.sh --actual-pi
+```
+
+The helper defaults to `PI_ZSH_AGENT_MODE=auto`, which prefers `pi-json` when the `pi` binary is available and falls back to `mock` otherwise.
+
 ## Files
 
 - `pi-zsh.plugin.zsh` — zsh hook / widget entry point
