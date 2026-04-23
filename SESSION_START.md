@@ -13,7 +13,8 @@ A zsh extension prototype that turns lines beginning with `## ` into agent-assis
 - `SESSION_PROMPT.md` — prompt for a new coding session
 - `AGENT.md` — folder-specific agent instructions
 - `pi-zsh.plugin.zsh` — zsh hook prototype with JSON helper calls
-- `bin/pi-zsh-agent` — JSON helper with `mock` and `pi-json` modes
+- `bin/pi-zsh-agent` — JSON helper with `mock`, `pi-json`, and persistent `pi-rpc` modes
+- `bin/pi-zsh-rpc-manager.py` — background RPC manager for per-shell pi sessions
 - `dev-zsh.sh` — launch a fresh interactive zsh with the extension loaded
 - `dev-agent.sh` — send a sample JSON request to the helper
 - `dev-check.sh` — quick syntax checks

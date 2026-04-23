@@ -46,7 +46,7 @@ For the real agent path, use:
 ./dev-zsh.sh --actual-pi
 ```
 
-The helper defaults to `PI_ZSH_AGENT_MODE=auto`, which prefers `pi-json` when the `pi` binary is available and falls back to `mock` otherwise.
+The helper defaults to `PI_ZSH_AGENT_MODE=auto`, which prefers persistent `pi-rpc` when the `pi` binary is available and falls back to `mock` otherwise.
 
 ## Files
 
@@ -60,8 +60,8 @@ The helper defaults to `PI_ZSH_AGENT_MODE=auto`, which prefers `pi-json` when th
 
 ## Next steps
 
-1. keep the zsh trigger + JSON helper loop stable
-2. add an accept / edit / reject interaction in zsh
-3. switch helper internals from mock / one-shot JSON mode to persistent RPC mode
-4. keep a per-shell-session agent session
-5. explore terminal attachment strategies
+1. keep the zsh trigger + persistent RPC helper loop stable
+2. improve accept / edit / reject and redraw behavior in zsh
+3. add explicit background session controls like status / stop / reset
+4. keep transcript attachment useful but bounded
+5. explore terminal attachment strategies beyond shell-captured transcript blocks

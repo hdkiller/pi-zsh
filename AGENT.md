@@ -18,7 +18,8 @@ Build a stellar developer experience for starting and iterating on the zsh integ
 
 - `pi-zsh.plugin.zsh` intercepts zsh `accept-line`
 - `bin/pi-zsh-agent` consumes request JSON on stdin and returns response JSON on stdout
-- helper currently supports `mock` and `pi-json` modes
+- helper now prefers persistent background `pi --mode rpc` sessions per shell session
+- `bin/pi-zsh-rpc-manager.py` manages the background RPC process lifecycle
 - docs are present for launching a new session in this folder
 
 ## Development priorities

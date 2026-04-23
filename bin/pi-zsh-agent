@@ -8,21 +8,25 @@ set -euo pipefail
 # Modes:
 #   mock     - deterministic local suggestion, no pi subprocess
 #   pi-json  - one-shot call to `pi --mode json`
+#   pi-rpc   - persistent background `pi --mode rpc` per shell session
 #
 # Env:
-#   PI_ZSH_AGENT_MODE=mock|pi-json|auto
+#   PI_ZSH_AGENT_MODE=mock|pi-json|pi-rpc|auto
 #   PI_ZSH_PI_BIN=/path/to/pi
 #   PI_ZSH_PI_TIMEOUT=seconds
+#   PI_ZSH_RUNTIME_DIR=/path/to/runtime
 #   PI_ZSH_DEBUG=1
 
 mode="${PI_ZSH_AGENT_MODE:-auto}"
 pi_bin="${PI_ZSH_PI_BIN:-pi}"
 pi_timeout="${PI_ZSH_PI_TIMEOUT:-45}"
+runtime_dir="${PI_ZSH_RUNTIME_DIR:-${TMPDIR:-/tmp}/pi-zsh-runtime}"
 debug="${PI_ZSH_DEBUG:-0}"
+rpc_manager="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pi-zsh-rpc-manager.py"
 
 if [[ "$mode" == "auto" ]]; then
   if command -v "$pi_bin" >/dev/null 2>&1; then
-    mode="pi-json"
+    mode="pi-rpc"
   else
     mode="mock"
   fi
@@ -44,6 +48,26 @@ if [[ "$debug" == "1" ]]; then
   printf '[pi-zsh-agent] mode=%s\n' "$mode" >&2
   printf '[pi-zsh-agent] request=%s\n' "$request_json" >&2
 fi
+
+request_meta="$(REQUEST_JSON="$request_json" python3 - <<'PY'
+import json, os
+req = json.loads(os.environ['REQUEST_JSON'])
+print(json.dumps({
+  'session_id': req.get('session_id', 'unknown'),
+  'cwd': req.get('cwd') or '.',
+}))
+PY
+)"
+session_id="$(REQUEST_META="$request_meta" python3 - <<'PY'
+import json, os
+print(json.loads(os.environ['REQUEST_META'])['session_id'])
+PY
+)"
+request_cwd="$(REQUEST_META="$request_meta" python3 - <<'PY'
+import json, os
+print(json.loads(os.environ['REQUEST_META'])['cwd'])
+PY
+)"
 
 case "$mode" in
   mock)
@@ -149,6 +173,32 @@ print(json.dumps({
     "cwd": cwd,
 }))
 PY
+    ;;
+  pi-rpc)
+    if ! command -v "$pi_bin" >/dev/null 2>&1; then
+      echo '{"ok":false,"version":1,"session_id":"unknown","error":"pi binary not found","source":"pi-rpc"}'
+      exit 0
+    fi
+    mkdir -p "$runtime_dir"
+    socket_path="$runtime_dir/${session_id}.sock"
+    server_log="$runtime_dir/${session_id}.server.log"
+    if [[ ! -S "$socket_path" ]]; then
+      if [[ "$debug" == "1" ]]; then
+        printf '[pi-zsh-agent] starting rpc manager socket=%s\n' "$socket_path" >&2
+        nohup python3 "$rpc_manager" serve --socket "$socket_path" --pi-bin "$pi_bin" --cwd "$request_cwd" --runtime-dir "$runtime_dir/${session_id}" --debug >"$server_log" 2>&1 &
+      else
+        nohup python3 "$rpc_manager" serve --socket "$socket_path" --pi-bin "$pi_bin" --cwd "$request_cwd" --runtime-dir "$runtime_dir/${session_id}" >"$server_log" 2>&1 &
+      fi
+      for _ in $(seq 1 50); do
+        [[ -S "$socket_path" ]] && break
+        sleep 0.1
+      done
+    fi
+    if [[ ! -S "$socket_path" ]]; then
+      echo "{\"ok\":false,\"version\":1,\"session_id\":\"$session_id\",\"error\":\"failed to start pi rpc manager\",\"source\":\"pi-rpc\"}"
+      exit 0
+    fi
+    REQUEST_JSON="$request_json" python3 "$rpc_manager" send --socket "$socket_path" --payload "$request_json"
     ;;
   pi-json)
     if ! command -v "$pi_bin" >/dev/null 2>&1; then
