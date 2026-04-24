@@ -55,6 +55,7 @@ req = json.loads(os.environ['REQUEST_JSON'])
 print(json.dumps({
   'session_id': req.get('session_id', 'unknown'),
   'cwd': req.get('cwd') or '.',
+  'manager_action': req.get('manager_action') or '',
 }))
 PY
 )"
@@ -66,6 +67,11 @@ PY
 request_cwd="$(REQUEST_META="$request_meta" python3 - <<'PY'
 import json, os
 print(json.loads(os.environ['REQUEST_META'])['cwd'])
+PY
+)"
+manager_action="$(REQUEST_META="$request_meta" python3 - <<'PY'
+import json, os
+print(json.loads(os.environ['REQUEST_META'])['manager_action'])
 PY
 )"
 
@@ -182,7 +188,8 @@ PY
     mkdir -p "$runtime_dir"
     socket_path="$runtime_dir/${session_id}.sock"
     server_log="$runtime_dir/${session_id}.server.log"
-    if [[ ! -S "$socket_path" ]]; then
+
+    start_manager() {
       if [[ "$debug" == "1" ]]; then
         printf '[pi-zsh-agent] starting rpc manager socket=%s\n' "$socket_path" >&2
         nohup python3 "$rpc_manager" serve --socket "$socket_path" --pi-bin "$pi_bin" --cwd "$request_cwd" --runtime-dir "$runtime_dir/${session_id}" --debug >"$server_log" 2>&1 &
@@ -193,6 +200,40 @@ PY
         [[ -S "$socket_path" ]] && break
         sleep 0.1
       done
+    }
+
+    if [[ "$manager_action" == "stop" ]]; then
+      if [[ -S "$socket_path" ]]; then
+        REQUEST_JSON="$request_json" python3 "$rpc_manager" send --socket "$socket_path" --payload "$request_json"
+      else
+        echo "{\"ok\":true,\"version\":1,\"session_id\":\"$session_id\",\"stopped\":false,\"running\":false,\"source\":\"pi-rpc\"}"
+      fi
+      exit 0
+    fi
+
+    if [[ "$manager_action" == "restart" ]]; then
+      if [[ -S "$socket_path" ]]; then
+        stop_payload=$(printf '{"manager_action":"stop","session_id":"%s","cwd":"%s"}' "$session_id" "$request_cwd")
+        REQUEST_JSON="$stop_payload" python3 "$rpc_manager" send --socket "$socket_path" --payload "$stop_payload" >/dev/null 2>&1 || true
+        rm -f "$socket_path"
+        sleep 0.2
+      fi
+      start_manager
+      if [[ ! -S "$socket_path" ]]; then
+        echo "{\"ok\":false,\"version\":1,\"session_id\":\"$session_id\",\"error\":\"failed to restart pi rpc manager\",\"source\":\"pi-rpc\"}"
+        exit 0
+      fi
+      status_payload=$(printf '{"manager_action":"status","session_id":"%s","cwd":"%s"}' "$session_id" "$request_cwd")
+      REQUEST_JSON="$status_payload" python3 "$rpc_manager" send --socket "$socket_path" --payload "$status_payload"
+      exit 0
+    fi
+
+    if [[ ! -S "$socket_path" ]]; then
+      if [[ "$manager_action" == "status" ]]; then
+        echo "{\"ok\":true,\"version\":1,\"session_id\":\"$session_id\",\"running\":false,\"source\":\"pi-rpc\"}"
+        exit 0
+      fi
+      start_manager
     fi
     if [[ ! -S "$socket_path" ]]; then
       echo "{\"ok\":false,\"version\":1,\"session_id\":\"$session_id\",\"error\":\"failed to start pi rpc manager\",\"source\":\"pi-rpc\"}"

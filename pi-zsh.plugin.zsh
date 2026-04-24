@@ -16,6 +16,7 @@ setopt localoptions no_aliases
 : ${PI_ZSH_TRANSCRIPT_DIR:=}
 : ${PI_ZSH_TRANSCRIPT_ENABLED:=0}
 : ${PI_ZSH_STYLE:=1}
+: ${PI_ZSH_CONTROL_MODE:=pi-rpc}
 
 _pi_zsh_color() {
   emulate -L zsh
@@ -246,6 +247,126 @@ elif value is not None:
 PY
 }
 
+_pi_zsh_runtime_dir() {
+  emulate -L zsh
+  print -r -- "${PI_ZSH_RUNTIME_DIR:-${TMPDIR:-/tmp}/pi-zsh-runtime}"
+}
+
+_pi_zsh_socket_path() {
+  emulate -L zsh
+  local runtime_dir
+  runtime_dir=$(_pi_zsh_runtime_dir)
+  print -r -- "$runtime_dir/${PI_ZSH_SESSION_ID}.sock"
+}
+
+_pi_zsh_manager_request_json() {
+  emulate -L zsh
+  local manager_action="$1"
+  MANAGER_ACTION_VALUE="$manager_action" \
+  CWD_VALUE="$PWD" \
+  SESSION_ID_VALUE="$PI_ZSH_SESSION_ID" \
+  python3 - <<'PY'
+import json, os
+print(json.dumps({
+    "version": 1,
+    "manager_action": os.environ.get("MANAGER_ACTION_VALUE", "status"),
+    "session_id": os.environ.get("SESSION_ID_VALUE", "unknown"),
+    "cwd": os.environ.get("CWD_VALUE", "."),
+}))
+PY
+}
+
+_pi_zsh_control_request() {
+  emulate -L zsh
+  local manager_action="$1"
+  local helper
+  helper=$(_pi_zsh_helper_path)
+
+  if [[ ! -x "$helper" ]]; then
+    print -r -- '{"ok":false,"error":"helper not executable"}'
+    return 1
+  fi
+
+  local request_json
+  request_json=$(_pi_zsh_manager_request_json "$manager_action")
+  PI_ZSH_AGENT_MODE="$PI_ZSH_CONTROL_MODE" print -r -- "$request_json" | "$helper"
+}
+
+_pi_zsh_clear_transcript_context() {
+  emulate -L zsh
+  local dir
+  dir=$(_pi_zsh_ensure_transcript_dir)
+  : >| "$dir/raw_${PI_ZSH_SESSION_ID}.log"
+  : >| "$dir/session_${PI_ZSH_SESSION_ID}.jsonl"
+}
+
+_pi_zsh_print_control_result() {
+  emulate -L zsh
+  local message="$1"
+  print -u2 -- ""
+  _pi_zsh_print_agent_subtle "$message"
+  print -u2 -- ""
+}
+
+_pi_zsh_handle_control_command() {
+  emulate -L zsh
+  local control="$1"
+  local response_json ok running error_text socket_path
+  socket_path=$(_pi_zsh_socket_path)
+
+  case "$control" in
+    clear)
+      _pi_zsh_clear_transcript_context
+      _pi_zsh_print_control_result "cleared transcript context for this shell session"
+      return 0
+      ;;
+    status)
+      response_json=$(_pi_zsh_control_request status)
+      ok=$(_pi_zsh_response_field "$response_json" "ok" 2>/dev/null || true)
+      running=$(_pi_zsh_response_field "$response_json" "running" 2>/dev/null || true)
+      error_text=$(_pi_zsh_response_field "$response_json" "error" 2>/dev/null || true)
+      if [[ "$ok" != "true" ]]; then
+        _pi_zsh_print_agent_error "${error_text:-failed to get rpc status}"
+        return 1
+      fi
+      if [[ "$running" == "true" ]]; then
+        _pi_zsh_print_control_result "rpc session running · session=$PI_ZSH_SESSION_ID · socket=$socket_path"
+      else
+        _pi_zsh_print_control_result "rpc session stopped · session=$PI_ZSH_SESSION_ID"
+      fi
+      return 0
+      ;;
+    stop)
+      response_json=$(_pi_zsh_control_request stop)
+      ok=$(_pi_zsh_response_field "$response_json" "ok" 2>/dev/null || true)
+      error_text=$(_pi_zsh_response_field "$response_json" "error" 2>/dev/null || true)
+      if [[ "$ok" != "true" ]]; then
+        _pi_zsh_print_agent_error "${error_text:-failed to stop rpc session}"
+        return 1
+      fi
+      _pi_zsh_print_control_result "stopped rpc session for this shell"
+      return 0
+      ;;
+    restart)
+      response_json=$(_pi_zsh_control_request restart)
+      ok=$(_pi_zsh_response_field "$response_json" "ok" 2>/dev/null || true)
+      running=$(_pi_zsh_response_field "$response_json" "running" 2>/dev/null || true)
+      error_text=$(_pi_zsh_response_field "$response_json" "error" 2>/dev/null || true)
+      if [[ "$ok" != "true" || "$running" != "true" ]]; then
+        _pi_zsh_print_agent_error "${error_text:-failed to restart rpc session}"
+        return 1
+      fi
+      _pi_zsh_print_control_result "restarted rpc session · session=$PI_ZSH_SESSION_ID"
+      return 0
+      ;;
+    *)
+      _pi_zsh_print_agent_error "unknown control command: ##/$control"
+      _pi_zsh_print_control_result "available: ##/clear  ##/status  ##/stop  ##/restart"
+      return 1
+      ;;
+  esac
+}
+
 _pi_zsh_render_response() {
   emulate -L zsh
   local response_json="$1"
@@ -306,7 +427,7 @@ _pi_zsh_interact_with_response() {
 
   local reply oldstty
   oldstty=$(stty -g < /dev/tty 2>/dev/null || true)
-  stty -echo < /dev/tty 2>/dev/null || true
+  stty -echo -icanon min 1 time 0 < /dev/tty 2>/dev/null || true
   read -rk 1 reply < /dev/tty
   [[ -n "$oldstty" ]] && stty "$oldstty" < /dev/tty 2>/dev/null || true
   print -u2 -- ""
@@ -446,6 +567,15 @@ _pi_zsh_launch_agent() {
 
 _pi_zsh_accept_line() {
   emulate -L zsh
+  if [[ $BUFFER == '##/'* ]]; then
+    local control="${BUFFER#\#\#/}"
+    BUFFER=""
+    CURSOR=0
+    zle -I
+    _pi_zsh_handle_control_command "$control"
+    zle reset-prompt
+    return 0
+  fi
   if [[ $BUFFER == '## '* ]]; then
     local prompt="${BUFFER#\#\# }"
     BUFFER=""
