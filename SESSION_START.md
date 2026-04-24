@@ -23,14 +23,15 @@ A zsh extension prototype that turns lines beginning with `## ` into agent-assis
 
 ## Recommended next session goal
 
-Implement the first interactive loop after the JSON helper returns a suggestion:
+Polish the persistent RPC shell UX:
 
 1. user types `## something`
 2. zsh intercepts Enter
 3. context is gathered into request JSON
-4. helper returns structured response JSON
-5. zsh prints the suggested command and explanation
-6. user can accept, edit, or reject it
+4. helper routes the prompt through the background RPC session
+5. zsh shows `## thinking...`
+6. zsh prints the suggested command and explanation
+7. user can accept, edit, or reject it with a single key
 
 ## Useful context to load
 
@@ -42,9 +43,9 @@ When starting a new agent session in this folder, load:
 
 ## Suggested work items
 
-- add an accept / edit / reject prompt in zsh after a suggestion is returned
-- switch helper internals from `mock` / `pi-json` to persistent `pi --mode rpc`
-- keep a per-shell-session conversation ID and later a persistent pi session handle
+- fix zsh redraw so the original typed `## ...` prompt does not leak visually
+- add explicit `status` / `stop` / `reset` controls for the background RPC session
+- keep a per-shell-session conversation ID and persistent pi session handle healthy across turns
 - add a safe preview mode before command execution
 - investigate whether `zle` hooks or a custom widget are best for the UX
 

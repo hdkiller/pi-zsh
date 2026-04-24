@@ -6,6 +6,7 @@ import socket
 import subprocess
 import threading
 import time
+import signal
 from contextlib import suppress
 from pathlib import Path
 
@@ -219,6 +220,14 @@ class Server:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         if self.socket_path.exists():
             self.socket_path.unlink()
+        
+        def handle_signal(signum, frame):
+            self.session.log(f"received signal {signum}, stopping")
+            raise SystemExit(0)
+            
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGINT, handle_signal)
+
         self.session.start()
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.socket_path))

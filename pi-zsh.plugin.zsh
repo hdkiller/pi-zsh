@@ -1,6 +1,6 @@
 # pi-zsh.plugin.zsh
 #
-# Minimal zsh integration sketch for pi agent mode.
+# Stable zsh integration for pi agent mode.
 # Load with:
 #   source /path/to/pi-zsh.plugin.zsh
 
@@ -32,51 +32,46 @@ _pi_zsh_reset() {
   fi
 }
 
-_pi_zsh_print_agent_line() {
+_pi_zsh_print_hash_prefix() {
   emulate -L zsh
-  local label="$1"
-  local text="$2"
-  case "$label" in
-    prompt)
-      _pi_zsh_color "2"
-      print -nu2 -- "## "
-      _pi_zsh_reset
-      print -u2 -- "$text"
-      ;;
-    why)
-      _pi_zsh_color "2"
-      print -nu2 -- "   "
-      _pi_zsh_reset
-      print -u2 -- "$text"
-      ;;
-    next)
-      _pi_zsh_color "2"
-      print -nu2 -- "   "
-      _pi_zsh_reset
-      print -u2 -- "$text"
-      ;;
-    ask)
-      _pi_zsh_color "2"
-      print -nu2 -- "## "
-      _pi_zsh_reset
-      print -u2 -- "$text"
-      ;;
-    error)
-      _pi_zsh_color "31;1"
-      print -nu2 -- "## "
-      _pi_zsh_reset
-      print -u2 -- "$text"
-      ;;
-    status)
-      _pi_zsh_color "2"
-      print -nu2 -- "## "
-      _pi_zsh_reset
-      print -u2 -- "$text"
-      ;;
-  esac
+  _pi_zsh_color "2"
+  print -nu2 -- "## "
+  _pi_zsh_reset
 }
 
-_pi_zsh_clear_current_line() {
+_pi_zsh_print_agent_command() {
+  emulate -L zsh
+  _pi_zsh_print_hash_prefix
+  print -u2 -- "$1"
+}
+
+_pi_zsh_print_agent_subtle() {
+  emulate -L zsh
+  _pi_zsh_color "2"
+  print -nu2 -- "   "
+  _pi_zsh_reset
+  print -u2 -- "$1"
+}
+
+_pi_zsh_print_agent_error() {
+  emulate -L zsh
+  _pi_zsh_color "31;1"
+  print -nu2 -- "## "
+  _pi_zsh_reset
+  print -u2 -- "$1"
+}
+
+_pi_zsh_status_line() {
+  emulate -L zsh
+  [[ -t 2 ]] || return 0
+  print -nu2 -- $'\r\033[2K'
+  _pi_zsh_color "2"
+  print -nu2 -- "## "
+  _pi_zsh_reset
+  print -nu2 -- "$1"
+}
+
+_pi_zsh_status_clear() {
   emulate -L zsh
   [[ -t 2 ]] || return 0
   print -nu2 -- $'\r\033[2K\r'
@@ -89,30 +84,12 @@ _pi_zsh_clear_rendered_block() {
   (( lines > 0 )) || return 0
   local i
   for (( i=0; i<lines; i++ )); do
-    _pi_zsh_clear_current_line
+    print -nu2 -- $'\r\033[2K'
     if (( i < lines - 1 )); then
       print -nu2 -- $'\033[1A'
     fi
   done
   print -nu2 -- $'\r'
-}
-
-_pi_zsh_start_thinking_indicator() {
-  emulate -L zsh
-  [[ -t 2 ]] || return 0
-  _pi_zsh_clear_current_line
-  print -u2 -- ""
-  _pi_zsh_clear_current_line
-  _pi_zsh_color "2"
-  print -nu2 -- "## "
-  _pi_zsh_reset
-  print -nu2 -- "thinking..."
-}
-
-_pi_zsh_stop_thinking_indicator() {
-  emulate -L zsh
-  [[ -t 2 ]] || return 0
-  _pi_zsh_clear_current_line
 }
 
 _pi_zsh_collect_history() {
@@ -153,120 +130,90 @@ _pi_zsh_ensure_transcript_dir() {
   print -r -- "$dir"
 }
 
-_pi_zsh_append_event() {
-  emulate -L zsh
-  local event_type="$1"
-  local command_text="${2:-}"
-  local exit_code="${3:-}"
-  [[ "$PI_ZSH_TRANSCRIPT_ENABLED" == "1" ]] || return 0
-  local dir
-  dir=$(_pi_zsh_ensure_transcript_dir)
-  EVENT_TYPE_VALUE="$event_type" COMMAND_VALUE="$command_text" EXIT_CODE_VALUE="$exit_code" SESSION_ID_VALUE="$PI_ZSH_SESSION_ID" CWD_VALUE="$PWD" python3 - <<'PY' >> "$dir/session.jsonl"
-import json, os, datetime
-payload = {
-    "ts": datetime.datetime.utcnow().isoformat() + "Z",
-    "type": os.environ.get("EVENT_TYPE_VALUE", "event"),
-    "session_id": os.environ.get("SESSION_ID_VALUE", "unknown"),
-    "cwd": os.environ.get("CWD_VALUE", "."),
-}
-cmd = os.environ.get("COMMAND_VALUE", "")
-if cmd:
-    payload["command"] = cmd
-exit_code = os.environ.get("EXIT_CODE_VALUE", "")
-if exit_code:
-    try:
-        payload["exit_code"] = int(exit_code)
-    except Exception:
-        payload["exit_code"] = exit_code
-print(json.dumps(payload))
-PY
-}
-
-_pi_zsh_collect_transcript_blocks() {
-  emulate -L zsh
-  [[ "$PI_ZSH_TRANSCRIPT_ENABLED" == "1" ]] || return 0
-  local dir
-  dir=$(_pi_zsh_transcript_dir)
-  local session_file="$dir/session.jsonl"
-  local raw_file="$dir/raw.log"
-  [[ -f "$session_file" && -f "$raw_file" ]] || return 0
-  SESSION_FILE_VALUE="$session_file" RAW_FILE_VALUE="$raw_file" BLOCK_LIMIT_VALUE="$PI_ZSH_OUTPUT_BLOCK_LIMIT" CHAR_LIMIT_VALUE="$PI_ZSH_OUTPUT_CHAR_LIMIT" python3 - <<'PY'
-import json, os
-session_file = os.environ["SESSION_FILE_VALUE"]
-raw_file = os.environ["RAW_FILE_VALUE"]
-block_limit = int(os.environ.get("BLOCK_LIMIT_VALUE", "3"))
-char_limit = int(os.environ.get("CHAR_LIMIT_VALUE", "4000"))
-markers = []
-with open(session_file, "r", encoding="utf-8", errors="replace") as f:
-    for line in f:
-        line=line.strip()
-        if not line:
-            continue
-        try:
-            evt = json.loads(line)
-        except Exception:
-            continue
-        if evt.get("type") in {"command_start", "command_end"}:
-            markers.append(evt)
-markers = markers[-(block_limit * 2 + 4):]
-raw = ""
-try:
-    with open(raw_file, "r", encoding="utf-8", errors="replace") as f:
-        raw = f.read()
-except FileNotFoundError:
-    raw = ""
-blocks = []
-starts = [m for m in markers if m.get("type") == "command_start"]
-ends = [m for m in markers if m.get("type") == "command_end"]
-for start in starts[-block_limit:]:
-    token = start.get("marker")
-    if not token:
-        continue
-    start_idx = raw.find(token)
-    if start_idx == -1:
-        continue
-    start_idx = raw.find("\n", start_idx)
-    if start_idx == -1:
-        start_idx = 0
-    else:
-        start_idx += 1
-    end_idx = len(raw)
-    for end in ends:
-        if end.get("command_id") == start.get("command_id") and end.get("marker"):
-            found = raw.find(end["marker"], start_idx)
-            if found != -1:
-                end_idx = found
-                break
-    output = raw[start_idx:end_idx].strip()
-    if len(output) > char_limit:
-        output = output[-char_limit:]
-    blocks.append({
-        "command": start.get("command", ""),
-        "cwd": start.get("cwd", "."),
-        "output": output,
-    })
-print(json.dumps(blocks))
-PY
+_pi_zsh_json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  print -nr -- "$s"
 }
 
 _pi_zsh_make_request_json() {
   emulate -L zsh
   local prompt="$1"
-  local cwd="$PWD"
-  local session_id="$PI_ZSH_SESSION_ID"
-  local history
-  history=$(_pi_zsh_collect_history)
-  local transcript_blocks
-  transcript_blocks=$(_pi_zsh_collect_transcript_blocks)
+  local history=$(_pi_zsh_collect_history)
+  local dir=$(_pi_zsh_transcript_dir)
+  local session_file="$dir/session_${PI_ZSH_SESSION_ID}.jsonl"
+  local raw_file="$dir/raw_${PI_ZSH_SESSION_ID}.log"
 
-  PROMPT_VALUE="$prompt" CWD_VALUE="$cwd" SESSION_ID_VALUE="$session_id" HISTORY_VALUE="$history" TRANSCRIPT_BLOCKS_VALUE="$transcript_blocks" python3 - <<'PY'
+  PROMPT_VALUE="$prompt" \
+  CWD_VALUE="$PWD" \
+  SESSION_ID_VALUE="$PI_ZSH_SESSION_ID" \
+  HISTORY_VALUE="$history" \
+  SESSION_FILE_VALUE="$session_file" \
+  RAW_FILE_VALUE="$raw_file" \
+  BLOCK_LIMIT_VALUE="$PI_ZSH_OUTPUT_BLOCK_LIMIT" \
+  CHAR_LIMIT_VALUE="$PI_ZSH_OUTPUT_CHAR_LIMIT" \
+  python3 - <<'PY'
 import json, os
+
+def get_blocks():
+    session_file = os.environ.get("SESSION_FILE_VALUE")
+    raw_file = os.environ.get("RAW_FILE_VALUE")
+    if not session_file or not raw_file or not os.path.exists(session_file) or not os.path.exists(raw_file):
+        return []
+    block_limit = int(os.environ.get("BLOCK_LIMIT_VALUE", "3"))
+    char_limit = int(os.environ.get("CHAR_LIMIT_VALUE", "4000"))
+    markers = []
+    with open(session_file, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                evt = json.loads(line)
+                if evt.get("type") in {"command_start", "command_end"}:
+                    markers.append(evt)
+            except Exception:
+                continue
+    markers = markers[-(block_limit * 2 + 4):]
+    try:
+        with open(raw_file, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 100000), 0)
+            raw = f.read().decode("utf-8", errors="replace")
+    except Exception:
+        raw = ""
+    blocks = []
+    starts = [m for m in markers if m.get("type") == "command_start"]
+    ends = [m for m in markers if m.get("type") == "command_end"]
+    for start in starts[-block_limit:]:
+        token = start.get("marker")
+        if not token:
+            continue
+        start_idx = raw.find(token)
+        if start_idx == -1:
+            continue
+        start_idx = raw.find("\n", start_idx)
+        start_idx = start_idx + 1 if start_idx != -1 else 0
+        end_idx = len(raw)
+        for end in ends:
+            if end.get("command_id") == start.get("command_id") and end.get("marker"):
+                found = raw.find(end["marker"], start_idx)
+                if found != -1:
+                    end_idx = found
+                    break
+        output = raw[start_idx:end_idx].strip()
+        if len(output) > char_limit:
+            output = output[-char_limit:]
+        blocks.append({
+            "command": start.get("command", ""),
+            "cwd": start.get("cwd", "."),
+            "output": output,
+        })
+    return blocks
+
 history = [line for line in os.environ.get("HISTORY_VALUE", "").splitlines() if line.strip()]
-blocks_raw = os.environ.get("TRANSCRIPT_BLOCKS_VALUE", "")
-try:
-    transcript_blocks = json.loads(blocks_raw) if blocks_raw else []
-except Exception:
-    transcript_blocks = []
 print(json.dumps({
     "version": 1,
     "mode": "shell-agent",
@@ -274,7 +221,7 @@ print(json.dumps({
     "cwd": os.environ.get("CWD_VALUE", "."),
     "prompt": os.environ.get("PROMPT_VALUE", ""),
     "history": history,
-    "transcript_blocks": transcript_blocks,
+    "transcript_blocks": get_blocks(),
 }))
 PY
 }
@@ -310,63 +257,56 @@ _pi_zsh_render_response() {
   question=$(_pi_zsh_response_field "$response_json" "question" 2>/dev/null || true)
   error_text=$(_pi_zsh_response_field "$response_json" "error" 2>/dev/null || true)
 
+  typeset -g PI_ZSH_RESPONSE_ACTION=""
+  typeset -g PI_ZSH_RESPONSE_COMMAND=""
+
   if [[ "$ok" != "true" ]]; then
-    _pi_zsh_print_agent_line error "${error_text:-unknown error}"
-    return 0
+    _pi_zsh_print_agent_error "${error_text:-unknown error}"
+    return 1
   fi
 
+  typeset -g PI_ZSH_LAST_RENDER_LINES=1
   case "$action" in
     suggest)
-      _pi_zsh_print_agent_line prompt "$command"
-      typeset -g PI_ZSH_LAST_RENDER_LINES=1
+      _pi_zsh_print_agent_command "$command"
       if [[ -n "$explanation" ]]; then
         print -u2 -- ""
-        _pi_zsh_print_agent_line why "$explanation"
+        _pi_zsh_print_agent_subtle "$explanation"
         (( PI_ZSH_LAST_RENDER_LINES += 2 ))
       fi
       ;;
     ask)
-      _pi_zsh_print_agent_line ask "$question"
-      typeset -g PI_ZSH_LAST_RENDER_LINES=1
+      _pi_zsh_print_agent_command "$question"
       if [[ -n "$explanation" ]]; then
         print -u2 -- ""
-        _pi_zsh_print_agent_line why "$explanation"
+        _pi_zsh_print_agent_subtle "$explanation"
         (( PI_ZSH_LAST_RENDER_LINES += 2 ))
       fi
       ;;
     *)
-      _pi_zsh_print_agent_line status "no action"
-      typeset -g PI_ZSH_LAST_RENDER_LINES=1
+      _pi_zsh_print_agent_command "no action"
       ;;
   esac
+
+  typeset -g PI_ZSH_RESPONSE_ACTION="$action"
+  typeset -g PI_ZSH_RESPONSE_COMMAND="$command"
 }
 
 _pi_zsh_interact_with_response() {
   emulate -L zsh
-  local response_json="$1"
-  local ok
-  ok=$(_pi_zsh_response_field "$response_json" "ok" 2>/dev/null || true)
-  local action
-  action=$(_pi_zsh_response_field "$response_json" "action" 2>/dev/null || true)
+  local action="$1"
+  local command="$2"
 
-  [[ "$ok" == "true" ]] || return 0
   [[ "$action" == "suggest" ]] || return 0
-
-  local command
-  command=$(_pi_zsh_response_field "$response_json" "command")
   [[ -n "$command" ]] || return 0
 
-  BUFFER=""
-  CURSOR=0
-  zle -I
-  zle reset-prompt
+  print -u2 -- ""
+  _pi_zsh_print_agent_subtle "[y] run  [e] edit  [n] cancel"
+  (( PI_ZSH_LAST_RENDER_LINES += 2 ))
 
   local reply
-  _pi_zsh_clear_current_line
-  print -u2 -- ""
-  _pi_zsh_print_agent_line next "[y] run  [e] edit  [n] cancel"
-  (( PI_ZSH_LAST_RENDER_LINES += 2 ))
   read -rk 1 reply < /dev/tty
+  print -u2 -- ""
 
   _pi_zsh_clear_rendered_block "${PI_ZSH_LAST_RENDER_LINES:-0}"
   unset PI_ZSH_LAST_RENDER_LINES
@@ -380,11 +320,6 @@ _pi_zsh_interact_with_response() {
     e|E)
       BUFFER="$command"
       CURSOR=${#BUFFER}
-      zle reset-prompt
-      ;;
-    n|N|$'\n'|'')
-      BUFFER=""
-      CURSOR=0
       zle reset-prompt
       ;;
     *)
@@ -401,20 +336,12 @@ _pi_zsh_preexec() {
   local command_text="$1"
   typeset -g PI_ZSH_LAST_COMMAND_ID="${EPOCHREALTIME:-$SECONDS}-$$"
   local marker="__PI_ZSH_CMD_START__:${PI_ZSH_LAST_COMMAND_ID}__"
-  typeset -g PI_ZSH_LAST_START_MARKER="$marker"
-  print -r -- "$marker" >> "$(_pi_zsh_transcript_dir)/raw.log"
-  MARKER_VALUE="$marker" COMMAND_ID_VALUE="$PI_ZSH_LAST_COMMAND_ID" COMMAND_VALUE="$command_text" SESSION_ID_VALUE="$PI_ZSH_SESSION_ID" CWD_VALUE="$PWD" python3 - <<'PY' >> "$(_pi_zsh_transcript_dir)/session.jsonl"
-import json, os, datetime
-print(json.dumps({
-    "ts": datetime.datetime.utcnow().isoformat() + "Z",
-    "type": "command_start",
-    "session_id": os.environ.get("SESSION_ID_VALUE", "unknown"),
-    "command_id": os.environ.get("COMMAND_ID_VALUE", "unknown"),
-    "command": os.environ.get("COMMAND_VALUE", ""),
-    "cwd": os.environ.get("CWD_VALUE", "."),
-    "marker": os.environ.get("MARKER_VALUE", "")
-}))
-PY
+  local dir=$(_pi_zsh_transcript_dir)
+  print -r -- "$marker" >> "$dir/raw_${PI_ZSH_SESSION_ID}.log"
+
+  local ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+  local json="{\"ts\":\"$ts\",\"type\":\"command_start\",\"session_id\":\"$PI_ZSH_SESSION_ID\",\"command_id\":\"$PI_ZSH_LAST_COMMAND_ID\",\"command\":\"$(_pi_zsh_json_escape "$command_text")\",\"cwd\":\"$(_pi_zsh_json_escape "$PWD")\",\"marker\":\"$marker\"}"
+  print -r -- "$json" >> "$dir/session_${PI_ZSH_SESSION_ID}.jsonl"
 }
 
 _pi_zsh_precmd() {
@@ -423,24 +350,14 @@ _pi_zsh_precmd() {
   local exit_code="$?"
   [[ -n "${PI_ZSH_LAST_COMMAND_ID:-}" ]] || return 0
   local marker="__PI_ZSH_CMD_END__:${PI_ZSH_LAST_COMMAND_ID}__"
-  print -r -- "$marker" >> "$(_pi_zsh_transcript_dir)/raw.log"
-  MARKER_VALUE="$marker" COMMAND_ID_VALUE="$PI_ZSH_LAST_COMMAND_ID" EXIT_CODE_VALUE="$exit_code" SESSION_ID_VALUE="$PI_ZSH_SESSION_ID" CWD_VALUE="$PWD" python3 - <<'PY' >> "$(_pi_zsh_transcript_dir)/session.jsonl"
-import json, os, datetime
-payload = {
-    "ts": datetime.datetime.utcnow().isoformat() + "Z",
-    "type": "command_end",
-    "session_id": os.environ.get("SESSION_ID_VALUE", "unknown"),
-    "command_id": os.environ.get("COMMAND_ID_VALUE", "unknown"),
-    "cwd": os.environ.get("CWD_VALUE", "."),
-    "marker": os.environ.get("MARKER_VALUE", ""),
-}
-try:
-    payload["exit_code"] = int(os.environ.get("EXIT_CODE_VALUE", "0"))
-except Exception:
-    payload["exit_code"] = os.environ.get("EXIT_CODE_VALUE", "0")
-print(json.dumps(payload))
-PY
-  unset PI_ZSH_LAST_COMMAND_ID PI_ZSH_LAST_START_MARKER
+  local dir=$(_pi_zsh_transcript_dir)
+  print -r -- "$marker" >> "$dir/raw_${PI_ZSH_SESSION_ID}.log"
+
+  local ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+  local json="{\"ts\":\"$ts\",\"type\":\"command_end\",\"session_id\":\"$PI_ZSH_SESSION_ID\",\"command_id\":\"$PI_ZSH_LAST_COMMAND_ID\",\"cwd\":\"$(_pi_zsh_json_escape "$PWD")\",\"marker\":\"$marker\",\"exit_code\":$exit_code}"
+  print -r -- "$json" >> "$dir/session_${PI_ZSH_SESSION_ID}.jsonl"
+
+  unset PI_ZSH_LAST_COMMAND_ID
 }
 
 _pi_zsh_enable_transcript_logging() {
@@ -448,13 +365,32 @@ _pi_zsh_enable_transcript_logging() {
   [[ "$PI_ZSH_TRANSCRIPT_ENABLED" == "1" ]] || return 0
   local dir
   dir=$(_pi_zsh_ensure_transcript_dir)
-  : >| "$dir/session.jsonl"
-  : >| "$dir/raw.log"
+  local raw_file="$dir/raw_${PI_ZSH_SESSION_ID}.log"
+  local session_file="$dir/session_${PI_ZSH_SESSION_ID}.jsonl"
+
+  : >| "$raw_file"
+  : >| "$session_file"
+
   exec 3>&1 4>&2
-  exec > >(tee -a "$dir/raw.log" >&3) 2> >(tee -a "$dir/raw.log" >&4)
+  exec > >(tee -a "$raw_file" >&3) 2> >(tee -a "$raw_file" >&4)
+
   autoload -Uz add-zsh-hook
   add-zsh-hook preexec _pi_zsh_preexec
   add-zsh-hook precmd _pi_zsh_precmd
+}
+
+_pi_zsh_cleanup() {
+  emulate -L zsh
+  local runtime_dir="${PI_ZSH_RUNTIME_DIR:-${TMPDIR:-/tmp}/pi-zsh-runtime}"
+  local socket_path="$runtime_dir/${PI_ZSH_SESSION_ID}.sock"
+
+  if [[ -S "$socket_path" ]]; then
+    local helper
+    helper=$(_pi_zsh_helper_path)
+    if [[ -x "$helper" ]]; then
+      PI_ZSH_AGENT_MODE=pi-rpc print -r '{"manager_action":"stop"}' | "$helper" >/dev/null 2>&1
+    fi
+  fi
 }
 
 _pi_zsh_launch_agent() {
@@ -464,15 +400,16 @@ _pi_zsh_launch_agent() {
   helper=$(_pi_zsh_helper_path)
 
   if ! command -v python3 >/dev/null 2>&1; then
-    print -u2 -- "[pi-zsh] python3 is required"
+    _pi_zsh_print_agent_error "python3 is required"
     return 1
   fi
 
   if [[ ! -x "$helper" ]]; then
-    print -u2 -- "[pi-zsh] helper not executable: $helper"
+    _pi_zsh_print_agent_error "helper not executable: $helper"
     return 1
   fi
 
+  _pi_zsh_status_line "gathering context..."
   local request_json
   request_json=$(_pi_zsh_make_request_json "$prompt")
 
@@ -482,39 +419,35 @@ _pi_zsh_launch_agent() {
   fi
 
   if [[ $PI_ZSH_DRY_RUN == 1 ]]; then
-    print -u2 -- "[pi-zsh] dry-run request:"
-    print -u2 -- "$request_json"
+    _pi_zsh_print_agent_subtle "dry-run"
     return 0
   fi
 
+  _pi_zsh_status_line "waiting for pi..."
+
   local response_json
-  _pi_zsh_start_thinking_indicator
   response_json=$(print -r -- "$request_json" | "$helper") || {
-    _pi_zsh_stop_thinking_indicator
-    _pi_zsh_print_agent_line error "helper execution failed"
+    _pi_zsh_print_agent_error "helper execution failed"
     return 1
   }
-  _pi_zsh_stop_thinking_indicator
 
   if [[ $PI_ZSH_DEBUG == 1 ]]; then
     print -u2 -- "[pi-zsh] response=$response_json"
   fi
 
+  _pi_zsh_status_clear
   print -u2 -- ""
-  _pi_zsh_render_response "$response_json"
-  _pi_zsh_interact_with_response "$response_json"
+  _pi_zsh_render_response "$response_json" || return 1
+  _pi_zsh_interact_with_response "$PI_ZSH_RESPONSE_ACTION" "$PI_ZSH_RESPONSE_COMMAND"
 }
 
 _pi_zsh_accept_line() {
   emulate -L zsh
-  local line="$BUFFER"
-  if [[ $line == '## '* ]]; then
-    local prompt="${line#\#\# }"
+  if [[ $BUFFER == '## '* ]]; then
+    local prompt="${BUFFER#\#\# }"
     BUFFER=""
     CURSOR=0
     zle -I
-    zle -R
-    _pi_zsh_clear_current_line
     _pi_zsh_launch_agent "$prompt"
     zle reset-prompt
     return 0
@@ -523,5 +456,8 @@ _pi_zsh_accept_line() {
 }
 
 zle -N accept-line _pi_zsh_accept_line
+
+autoload -Uz add-zsh-hook
+add-zsh-hook zshexit _pi_zsh_cleanup
 
 _pi_zsh_enable_transcript_logging

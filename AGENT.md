@@ -20,6 +20,8 @@ Build a stellar developer experience for starting and iterating on the zsh integ
 - `bin/pi-zsh-agent` consumes request JSON on stdin and returns response JSON on stdout
 - helper now prefers persistent background `pi --mode rpc` sessions per shell session
 - `bin/pi-zsh-rpc-manager.py` manages the background RPC process lifecycle
+- transcript blocks are attached from shell-captured output
+- current UX supports a subtle `## thinking...` state plus single-key `y/e/n`
 - docs are present for launching a new session in this folder
 
 ## Development priorities
@@ -34,7 +36,8 @@ Build a stellar developer experience for starting and iterating on the zsh integ
 - Treat `## ` as agent mode trigger
 - Keep `### ` or similar variants for richer context later if useful
 - Use the structured JSON contract in `docs/PROTOCOL.md`
-- Prefer `pi --mode rpc` for the long-term implementation; `pi-json` is a stepping stone
+- Prefer persistent `pi --mode rpc` as the default architecture
+- Keep the terminal styling subtle and shell-native rather than building a heavy TUI inside zsh
 
 ## When making changes
 
