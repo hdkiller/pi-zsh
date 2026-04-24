@@ -304,8 +304,11 @@ _pi_zsh_interact_with_response() {
   _pi_zsh_print_agent_subtle "[y] run  [e] edit  [n] cancel"
   (( PI_ZSH_LAST_RENDER_LINES += 2 ))
 
-  local reply
+  local reply oldstty
+  oldstty=$(stty -g < /dev/tty 2>/dev/null || true)
+  stty -echo < /dev/tty 2>/dev/null || true
   read -rk 1 reply < /dev/tty
+  [[ -n "$oldstty" ]] && stty "$oldstty" < /dev/tty 2>/dev/null || true
   print -u2 -- ""
 
   _pi_zsh_clear_rendered_block "${PI_ZSH_LAST_RENDER_LINES:-0}"
